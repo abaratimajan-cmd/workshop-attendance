@@ -44,6 +44,9 @@
   .adminlink a { color:#ccfbf1; font-size:13px; text-decoration:none; }
   .timerow { display:flex; gap:10px; flex-wrap:wrap; }
   .timerow > div { flex:1; min-width:210px; }
+  .dtrow { display:flex; gap:8px; }
+  .dtrow input:first-child { flex:1.5; }
+  .dtrow input:last-child { flex:1; }
   .badge { font-size:12px; padding:2px 9px; border-radius:99px; font-weight:bold; }
   .open { background:#dcfce7; color:#166534; }
   .closed { background:#fee2e2; color:#991b1b; }
@@ -2362,8 +2365,99 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const faNum = n => Number(n).toLocaleString('fa-IR');
 const jalaliToday = () => new Intl.DateTimeFormat('fa-IR-u-nu-latn', {timeZone:'Asia/Tehran', year:'numeric', month:'2-digit', day:'2-digit'}).format(new Date()).replace(/\//g,'/');
 const fmtDT = iso => iso ? new Intl.DateTimeFormat('fa-IR', {timeZone:'Asia/Tehran', dateStyle:'medium', timeStyle:'short'}).format(new Date(iso)) : '';
-const toLocalInput = iso => { if (!iso) return ''; const d = new Date(iso); const p = n => String(n).padStart(2,'0');
-  return d.getFullYear() + '-' + p(d.getMonth()+1) + '-' + p(d.getDate()) + 'T' + p(d.getHours()) + ':' + p(d.getMinutes()); };
+/* ---------- Jalali (Shamsi) conversion (jalaali algorithm, no library) ---------- */
+const div = (a, b) => Math.trunc(a / b);
+const mod = (a, b) => a - div(a, b) * b;
+function jalCal(jy) {
+  const breaks = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178];
+  const bl = breaks.length, gy = jy + 621;
+  let leapJ = -14, jp = breaks[0], jm, jump, leap, n, i;
+  if (jy < jp || jy >= breaks[bl - 1]) throw new Error('Invalid Jalali year ' + jy);
+  for (i = 1; i < bl; i += 1) {
+    jm = breaks[i]; jump = jm - jp;
+    if (jy < jm) break;
+    leapJ = leapJ + div(jump, 33) * 8 + div(mod(jump, 33), 4);
+    jp = jm;
+  }
+  n = jy - jp;
+  leapJ = leapJ + div(n, 33) * 8 + div(mod(n, 33) + 3, 4);
+  if (mod(jump, 33) === 4 && jump - n === 4) leapJ += 1;
+  const leapG = div(gy, 4) - div((div(gy, 100) + 1) * 3, 4) - 150;
+  const march = 20 + leapJ - leapG;
+  if (jump - n < 6) n = n - jump + div(jump + 4, 33) * 33;
+  leap = mod(mod(n + 1, 33) - 1, 4);
+  if (leap === -1) leap = 4;
+  return { leap, gy, march };
+}
+function j2d(jy, jm, jd) {
+  const r = jalCal(jy);
+  return g2d(r.gy, 3, r.march) + (jm - 1) * 31 - div(jm, 7) * (jm - 7) + jd - 1;
+}
+function d2j(jdn) {
+  const gy = d2g(jdn).gy;
+  let jy = gy - 621;
+  const r = jalCal(jy);
+  const jdn1f = g2d(gy, 3, r.march);
+  let k = jdn - jdn1f;
+  if (k >= 0) {
+    if (k <= 185) return { jy, jm: 1 + div(k, 31), jd: mod(k, 31) + 1 };
+    k -= 186;
+  } else {
+    jy -= 1; k += 179;
+    if (r.leap === 1) k += 1;
+  }
+  return { jy, jm: 7 + div(k, 30), jd: mod(k, 30) + 1 };
+}
+function g2d(gy, gm, gd) {
+  let d = div((gy + div(gm - 8, 6) + 100100) * 1461, 4)
+    + div(153 * mod(gm + 9, 12) + 2, 5) + gd - 34840408;
+  d = d - div(div(gy + 100100 + div(gm - 8, 6), 100) * 3, 4) + 752;
+  return d;
+}
+function d2g(jdn) {
+  let j = 4 * jdn + 139361631;
+  j = j + div(div(4 * jdn + 183187720, 146097) * 3, 4) * 4 - 3908;
+  const i = div(mod(j, 1461), 4) * 5 + 308;
+  const gd = div(mod(i, 153), 5) + 1;
+  const gm = mod(div(i, 153), 12) + 1;
+  const gy = div(j, 1461) - 100100 + div(8 - gm, 6);
+  return { gy, gm, gd };
+}
+const toGregorian = (jy, jm, jd) => d2g(j2d(jy, jm, jd));
+const toJalaali = (gy, gm, gd) => d2j(g2d(gy, gm, gd));
+const isLeapJalaaliYear = jy => jalCal(jy).leap === 0;
+const jalaaliMonthLength = (jy, jm) => jm <= 6 ? 31 : (jm <= 11 ? 30 : (isLeapJalaaliYear(jy) ? 30 : 29));
+const faDigits = s => String(s).replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
+const normDigits = s => String(s ?? '')
+  .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+  .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+const TEHRAN_OFFSET_MS = 3.5 * 60 * 60 * 1000;
+/* Parse Jalali date + time inputs (Tehran) -> { iso } | { iso: null } | { error } */
+function parseJalaliDateTime(dateStr, timeStr, label) {
+  const dRaw = normDigits(dateStr).trim();
+  const tRaw = normDigits(timeStr).trim();
+  if (!dRaw && !tRaw) return { iso: null };
+  if (!dRaw || !tRaw) return { error: 'برای «' + label + '» تاریخ و ساعت را هر دو وارد کن یا هر دو را خالی بگذار.' };
+  const dm = dRaw.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/);
+  if (!dm) return { error: 'تاریخ «' + label + '» درست نیست؛ شمسی و به شکل ۱۴۰۵/۰۹/۲۰ وارد کن.' };
+  const tm = tRaw.match(/^(\d{1,2}):(\d{1,2})$/);
+  if (!tm) return { error: 'ساعت «' + label + '» درست نیست؛ به شکل ۱۸:۳۰ وارد کن.' };
+  const jy = +dm[1], jm = +dm[2], jd = +dm[3], hh = +tm[1], mm = +tm[2];
+  if (jm < 1 || jm > 12 || jd < 1 || jd > jalaaliMonthLength(jy, jm))
+    return { error: 'تاریخ «' + label + '» در تقویم شمسی وجود ندارد.' };
+  if (hh > 23 || mm > 59) return { error: 'ساعت «' + label + '» درست نیست؛ ساعت بین ۰۰ تا ۲۳ و دقیقه بین ۰۰ تا ۵۹ باشد.' };
+  const g = toGregorian(jy, jm, jd);
+  return { iso: new Date(Date.UTC(g.gy, g.gm - 1, g.gd, hh, mm) - TEHRAN_OFFSET_MS).toISOString() };
+}
+/* Stored ISO -> Jalali date + Tehran time strings with Persian digits (for edit inputs) */
+function isoToJalaliInputs(iso) {
+  if (!iso) return { date: '', time: '' };
+  const d = new Date(new Date(iso).getTime() + TEHRAN_OFFSET_MS);
+  const j = toJalaali(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate());
+  const p = n => String(n).padStart(2, '0');
+  return { date: faDigits(j.jy + '/' + p(j.jm) + '/' + p(j.jd)),
+           time: faDigits(p(d.getUTCHours()) + ':' + p(d.getUTCMinutes())) };
+}
 const registrable = w => { const now = Date.now();
   return w.is_open && (!w.open_at || new Date(w.open_at).getTime() <= now) && (!w.close_at || new Date(w.close_at).getTime() >= now); };
 
@@ -2501,8 +2595,12 @@ async function adminView() {
     <label>عنوان کارگاه جدید</label><input id="n_title" placeholder="مثلاً: کارگاه هوش مصنوعی در مکانیک خودرو">
     <label>تاریخ برگزاری</label><input id="n_date" value="${jalaliToday()}">
     <div class="timerow">
-      <div><label>زمان باز شدن لینک (اختیاری)</label><input id="n_open" type="datetime-local"></div>
-      <div><label>زمان بسته شدن لینک (اختیاری)</label><input id="n_close" type="datetime-local"></div>
+      <div><label>زمان باز شدن لینک (اختیاری)</label><div class="dtrow">
+        <input id="n_open_date" inputmode="numeric" placeholder="تاریخ شمسی: ۱۴۰۵/۰۹/۲۰">
+        <input id="n_open_time" inputmode="numeric" placeholder="ساعت: ۱۸:۳۰"></div></div>
+      <div><label>زمان بسته شدن لینک (اختیاری)</label><div class="dtrow">
+        <input id="n_close_date" inputmode="numeric" placeholder="تاریخ شمسی: ۱۴۰۵/۰۹/۲۰">
+        <input id="n_close_time" inputmode="numeric" placeholder="ساعت: ۱۸:۳۰"></div></div>
     </div>
     <button class="primary" id="n_btn">ساخت کارگاه</button>
     <div class="msg" id="n_msg"></div>
@@ -2510,18 +2608,21 @@ async function adminView() {
   document.getElementById('n_btn').onclick = async () => {
     const title = document.getElementById('n_title').value.trim();
     const wdate = document.getElementById('n_date').value.trim();
-    const openVal = document.getElementById('n_open').value;
-    const closeVal = document.getElementById('n_close').value;
     const msg = document.getElementById('n_msg');
     if (!title) { msg.className='msg err'; msg.textContent='عنوان کارگاه را وارد کن.'; return; }
-    if (openVal && closeVal && new Date(closeVal) <= new Date(openVal)) { msg.className='msg err'; msg.textContent='زمان بسته شدن باید بعد از زمان باز شدن باشد.'; return; }
+    const openP = parseJalaliDateTime(document.getElementById('n_open_date').value, document.getElementById('n_open_time').value, 'زمان باز شدن لینک');
+    if (openP.error) { msg.className='msg err'; msg.textContent=openP.error; return; }
+    const closeP = parseJalaliDateTime(document.getElementById('n_close_date').value, document.getElementById('n_close_time').value, 'زمان بسته شدن لینک');
+    if (closeP.error) { msg.className='msg err'; msg.textContent=closeP.error; return; }
+    if (openP.iso && closeP.iso && new Date(closeP.iso) <= new Date(openP.iso)) { msg.className='msg err'; msg.textContent='زمان بسته شدن باید بعد از زمان باز شدن باشد.'; return; }
     try {
       await api('workshops', { method:'POST', body: JSON.stringify({ title, wdate, is_open:true,
-        open_at: openVal ? new Date(openVal).toISOString() : null,
-        close_at: closeVal ? new Date(closeVal).toISOString() : null }) });
+        open_at: openP.iso, close_at: closeP.iso }) });
       document.getElementById('n_title').value = '';
-      document.getElementById('n_open').value = '';
-      document.getElementById('n_close').value = '';
+      document.getElementById('n_open_date').value = '';
+      document.getElementById('n_open_time').value = '';
+      document.getElementById('n_close_date').value = '';
+      document.getElementById('n_close_time').value = '';
       msg.className='msg ok'; msg.textContent='کارگاه ساخته شد.';
       loadWorkshops();
     } catch(e) { msg.className='msg err'; msg.textContent='ساخت کارگاه انجام نشد.'; }
@@ -2539,8 +2640,12 @@ async function loadWorkshops() {
       <div class="meta">${esc(w.wdate || '')} — <span id="cnt-${w.id}">…</span> نفر ثبت کرده‌اند</div>
       ${(w.open_at || w.close_at) ? `<div class="meta">${w.open_at ? 'باز شدن: ' + esc(fmtDT(w.open_at)) : ''}${(w.open_at && w.close_at) ? ' — ' : ''}${w.close_at ? 'بسته شدن: ' + esc(fmtDT(w.close_at)) : ''}</div>` : ''}
       <div class="timerow">
-        <div><label>زمان باز شدن لینک (اختیاری)</label><input id="open-${w.id}" type="datetime-local" value="${toLocalInput(w.open_at)}"></div>
-        <div><label>زمان بسته شدن لینک (اختیاری)</label><input id="close-${w.id}" type="datetime-local" value="${toLocalInput(w.close_at)}"></div>
+        <div><label>زمان باز شدن لینک (اختیاری)</label><div class="dtrow">
+          <input id="open-date-${w.id}" inputmode="numeric" placeholder="تاریخ شمسی: ۱۴۰۵/۰۹/۲۰" value="${isoToJalaliInputs(w.open_at).date}">
+          <input id="open-time-${w.id}" inputmode="numeric" placeholder="ساعت: ۱۸:۳۰" value="${isoToJalaliInputs(w.open_at).time}"></div></div>
+        <div><label>زمان بسته شدن لینک (اختیاری)</label><div class="dtrow">
+          <input id="close-date-${w.id}" inputmode="numeric" placeholder="تاریخ شمسی: ۱۴۰۵/۰۹/۲۰" value="${isoToJalaliInputs(w.close_at).date}">
+          <input id="close-time-${w.id}" inputmode="numeric" placeholder="ساعت: ۱۸:۳۰" value="${isoToJalaliInputs(w.close_at).time}"></div></div>
       </div>
       <div class="row"><button class="ghost" onclick="saveTimes('${w.id}')">ذخیره زمان‌ها</button><span class="meta" id="tmsg-${w.id}"></span></div>
       <div class="row">
@@ -2655,14 +2760,16 @@ window.exportExcel = async (wid, title) => {
 };
 
 window.saveTimes = async wid => {
-  const openVal = document.getElementById('open-' + wid).value;
-  const closeVal = document.getElementById('close-' + wid).value;
   const tmsg = document.getElementById('tmsg-' + wid);
-  if (openVal && closeVal && new Date(closeVal) <= new Date(openVal)) { tmsg.textContent = 'زمان بسته شدن باید بعد از زمان باز شدن باشد.'; tmsg.style.color = '#991b1b'; return; }
+  const fail = m => { tmsg.textContent = m; tmsg.style.color = '#991b1b'; };
+  const openP = parseJalaliDateTime(document.getElementById('open-date-' + wid).value, document.getElementById('open-time-' + wid).value, 'زمان باز شدن لینک');
+  if (openP.error) { fail(openP.error); return; }
+  const closeP = parseJalaliDateTime(document.getElementById('close-date-' + wid).value, document.getElementById('close-time-' + wid).value, 'زمان بسته شدن لینک');
+  if (closeP.error) { fail(closeP.error); return; }
+  if (openP.iso && closeP.iso && new Date(closeP.iso) <= new Date(openP.iso)) { fail('زمان بسته شدن باید بعد از زمان باز شدن باشد.'); return; }
   try {
     await api('workshops?id=eq.' + wid, { method:'PATCH', body: JSON.stringify({
-      open_at: openVal ? new Date(openVal).toISOString() : null,
-      close_at: closeVal ? new Date(closeVal).toISOString() : null }) });
+      open_at: openP.iso, close_at: closeP.iso }) });
     loadWorkshops();
   } catch(e) { tmsg.textContent = 'ذخیره زمان‌ها انجام نشد.'; tmsg.style.color = '#991b1b'; }
 };
